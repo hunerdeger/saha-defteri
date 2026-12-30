@@ -1,0 +1,9 @@
+/* Uygulama dosyalarını internetsiz açılış için saklar; _blob/<id> isteklerini cihazdaki resimlerden yanıtlar. */
+const AD='saha-777e21a947',DOSYA=['./','index.html','yerel.js','manifest.webmanifest','ikon-192.png','ikon-512.png','ikon-180.png','lib/yazi.css','lib/jspdf.umd.min.js','lib/jspdf.plugin.autotable.min.js',...['400','600','700'].flatMap(w=>['latin','latin-ext'].map(s=>`lib/hanken-grotesk-${s}-${w}-normal.woff2`))];
+self.addEventListener('install',e=>e.waitUntil(caches.open(AD).then(c=>c.addAll(DOSYA.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting())));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('saha-')&&x!==AD).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
+const resim=id=>new Promise((ok,no)=>{const q=indexedDB.open('saha-yerel',1);q.onerror=()=>no(q.error);q.onupgradeneeded=()=>q.transaction.abort();q.onsuccess=()=>{const d=q.result,g=d.transaction('dosya').objectStore('dosya').get(id);g.onsuccess=()=>{d.close();ok(g.result)};g.onerror=()=>{d.close();no(g.error)}}});
+self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin)return;const m=u.pathname.match(/\/_blob\/(\w+)$/);
+  if(m)return e.respondWith(resim(m[1]).then(v=>v?new Response(v.b,{headers:{'Content-Type':v.t,'Cache-Control':'private, max-age=31536000','X-Content-Type-Options':'nosniff'}}):new Response('yok',{status:404})).catch(()=>new Response('yok',{status:404})));
+  if(e.request.mode==='navigate')return e.respondWith(Promise.race([fetch(e.request),new Promise((_,n)=>setTimeout(n,4000))]).then(r=>{if(r.ok){const k=r.clone();caches.open(AD).then(c=>c.put('index.html',k))}return r}).catch(()=>caches.match('index.html')));
+  e.respondWith(caches.match(e.request,{ignoreSearch:true}).then(r=>r||fetch(e.request)))});
