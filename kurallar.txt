@@ -1,0 +1,69 @@
+rules_version = '2';
+// Saha defteri güvenlik kuralları. Firebase > Firestore Database > Rules kısmına olduğu gibi yapıştır, Publish'e bas.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function ben() { return request.auth != null; }
+    function uyelik(f) { return get(/databases/$(db)/documents/firms/$(f)/uye/$(request.auth.uid)).data; }
+    function uye(f) { return ben() && exists(/databases/$(db)/documents/firms/$(f)/uye/$(request.auth.uid)) && uyelik(f).d == 'uye'; }
+    function yonetici(f) { return uye(f) && uyelik(f).r == 'yonetici'; }
+    function sonraYonetici(f) { return ben() && getAfter(/databases/$(db)/documents/firms/$(f)/uye/$(request.auth.uid)).data.d == 'uye' && getAfter(/databases/$(db)/documents/firms/$(f)/uye/$(request.auth.uid)).data.r == 'yonetici'; }
+    function imzali() { return request.resource.data._b == request.auth.uid && request.resource.data._u == request.time; }
+    function kod(k) { return get(/databases/$(db)/documents/kod/$(k)).data; }
+
+    // Kişinin kendi alanı: hangi iş yerlerinde olduğu ve şifreli defteri. Başka kimse okuyamaz.
+    match /kul/{u} {
+      allow read, write: if ben() && request.auth.uid == u;
+      match /k/{id} {
+        allow read: if ben() && request.auth.uid == u;
+        allow create, update: if ben() && request.auth.uid == u && imzali();
+      }
+    }
+
+    // Katılma kodları: kodu bilen tek tek bakabilir, listeyi kimse göremez.
+    match /kod/{k} {
+      allow get: if ben();
+      allow create: if sonraYonetici(request.resource.data.f);
+      allow update: if yonetici(resource.data.f) && request.resource.data.f == resource.data.f;
+      allow delete: if yonetici(resource.data.f);
+    }
+
+    match /firms/{f} {
+      allow get: if uye(f);
+      allow create: if ben() && request.resource.data.sahip == request.auth.uid;
+      allow update: if yonetici(f) && request.resource.data.sahip == resource.data.sahip;
+
+      match /uye/{u} {
+        allow read: if uye(f) || (ben() && request.auth.uid == u);
+        // İş yerini açan kişi ilk yönetici olur.
+        allow create: if ben() && request.auth.uid == u && request.resource.data.d == 'uye' && request.resource.data.r == 'yonetici'
+          && !exists(/databases/$(db)/documents/firms/$(f)) && getAfter(/databases/$(db)/documents/firms/$(f)).data.sahip == request.auth.uid;
+        // Kodu bilen katılır. Onay açıksa yönetici onaylayana kadar bekler.
+        allow create: if ben() && request.auth.uid == u && request.resource.data.r == 'uye'
+          && exists(/databases/$(db)/documents/kod/$(request.resource.data.kod)) && kod(request.resource.data.kod).f == f
+          && (request.resource.data.d == 'bekliyor' || (request.resource.data.d == 'uye' && kod(request.resource.data.kod).o == false));
+        // Yönetici onaylar, çıkarır, yetki verir. İş yerini açanın yetkisine dokunulamaz.
+        allow update: if yonetici(f) && u != get(/databases/$(db)/documents/firms/$(f)).data.sahip
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['d', 'r']);
+        allow update: if ben() && request.auth.uid == u && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ad']);
+        allow delete: if yonetici(f) && resource.data.d == 'bekliyor';
+        allow delete: if ben() && request.auth.uid == u && resource.data.d != 'cikti' && resource.data.r != 'yonetici';
+      }
+
+      // Kayıtlar: puantaj, işler, depo, alım, CNC.
+      match /k/{id} {
+        allow read: if uye(f);
+        allow create, update: if uye(f) && imzali();
+      }
+
+      // Resim ve çizim dosyaları, parçalara bölünmüş.
+      match /d/{id} {
+        allow read: if uye(f);
+        allow create, update: if uye(f) && request.resource.data._b == request.auth.uid;
+        allow delete: if uye(f);
+        match /p/{i} {
+          allow read, write: if uye(f);
+        }
+      }
+    }
+  }
+}
